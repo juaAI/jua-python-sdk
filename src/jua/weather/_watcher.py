@@ -22,11 +22,18 @@ OnNewForecast = Callable[[str, LatestForecastInfo], None]
 class ForecastWatcher:
     """Polls for new forecast availability and triggers a callback.
 
+    The last-seen init_time per model is kept in memory only. The first
+    successful check records the current run without calling the callback.
+
     Args:
         client: An authenticated ``JuaClient``.
         models: One or more models to watch.
         on_new_forecast: Called with ``(model_name, LatestForecastInfo)``
-            whenever a new init_time is detected.
+            whenever a new init_time is detected. If it raises, the error
+            is logged and the latest run is retried on later cycles, without
+            limit, so the callback must be safe to repeat. To send your own
+            alert on errors, catch them, alert, then re-raise to keep the
+            retry. To end ``watch()``, call ``stop()``.
         interval_seconds: Seconds between polling cycles (default 60).
         min_prediction_timedelta: Minimum forecast horizon in hours that
             the run must satisfy before it is considered "available"
@@ -88,7 +95,8 @@ class ForecastWatcher:
         Returns:
             A list of ``(model_name, LatestForecastInfo)`` tuples for
             every model whose ``init_time`` advanced since the last
-            check. The callback is also invoked for each.
+            check and whose callback succeeded. Callback errors are
+            logged, not raised.
         """
         new_forecasts: list[tuple[str, LatestForecastInfo]] = []
         now = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
@@ -119,7 +127,6 @@ class ForecastWatcher:
                     init_time,
                 )
             elif init_time > prev:
-                self._latest_init[model_name] = init_time
                 logger.info(
                     "[%s] %s: new init_time %s (was %s)",
                     now,
@@ -127,7 +134,18 @@ class ForecastWatcher:
                     init_time,
                     prev,
                 )
-                self._on_new_forecast(model_name, info)
+                self._latest_init[model_name] = init_time
+                try:
+                    self._on_new_forecast(model_name, info)
+                except Exception:
+                    logger.exception(
+                        "[%s] %s: on_new_forecast failed for init_time %s",
+                        now,
+                        model_name,
+                        init_time,
+                    )
+                    self._latest_init[model_name] = prev
+                    continue
                 new_forecasts.append((model_name, info))
             else:
                 logger.debug(
@@ -163,6 +181,8 @@ class ForecastWatcher:
                     break
                 self.check_once()
                 cycle += 1
+                if max_cycles is not None and cycle >= max_cycles:
+                    break
                 self._stop_event.wait(timeout=self._interval_seconds)
         except KeyboardInterrupt:
             logger.info("Stopped by KeyboardInterrupt.")
