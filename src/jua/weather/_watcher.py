@@ -22,15 +22,18 @@ OnNewForecast = Callable[[str, LatestForecastInfo], None]
 class ForecastWatcher:
     """Polls for new forecast availability and triggers a callback.
 
-    The last handled init_time per model is kept in memory only. The first check
-    records the current run without calling the callback.
+    The last-seen init_time per model is kept in memory only. The first
+    successful check records the current run without calling the callback.
 
     Args:
         client: An authenticated ``JuaClient``.
         models: One or more models to watch.
         on_new_forecast: Called with ``(model_name, LatestForecastInfo)``
             whenever a new init_time is detected. If it raises, the error
-            is logged and the latest run is passed again on the next cycle.
+            is logged and the latest run is retried on later cycles, without
+            limit, so the callback must be safe to repeat. To send your own
+            alert on errors, catch them, alert, then re-raise to keep the
+            retry. To end ``watch()``, call ``stop()``.
         interval_seconds: Seconds between polling cycles (default 60).
         min_prediction_timedelta: Minimum forecast horizon in hours that
             the run must satisfy before it is considered "available"
@@ -83,7 +86,7 @@ class ForecastWatcher:
 
     @property
     def latest_init_times(self) -> dict[str, datetime]:
-        """The last handled init_time per model name (read-only snapshot)."""
+        """The last-seen init_time per model name (read-only snapshot)."""
         return dict(self._latest_init)
 
     def check_once(self) -> list[tuple[str, LatestForecastInfo]]:
@@ -131,6 +134,7 @@ class ForecastWatcher:
                     init_time,
                     prev,
                 )
+                self._latest_init[model_name] = init_time
                 try:
                     self._on_new_forecast(model_name, info)
                 except Exception:
@@ -140,8 +144,8 @@ class ForecastWatcher:
                         model_name,
                         init_time,
                     )
+                    self._latest_init[model_name] = prev
                     continue
-                self._latest_init[model_name] = init_time
                 new_forecasts.append((model_name, info))
             else:
                 logger.debug(

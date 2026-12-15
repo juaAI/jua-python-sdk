@@ -209,6 +209,48 @@ class TestCheckOnce:
 
         assert callback.call_count == 3
 
+    def test_callback_sees_new_init_time(self, mock_client):
+        t1 = datetime(2025, 7, 1, 0, tzinfo=timezone.utc)
+        t2 = datetime(2025, 7, 1, 6, tzinfo=timezone.utc)
+        seen = []
+
+        watcher = ForecastWatcher(
+            client=mock_client,
+            models=[Models.EPT2],
+            on_new_forecast=lambda name, _: seen.append(
+                watcher.latest_init_times[name]
+            ),
+        )
+
+        with patch.object(
+            watcher._sdk_models["ept2"],
+            "get_latest_init_time",
+            side_effect=[_make_info(t1), _make_info(t2)],
+        ):
+            watcher.check_once()
+            watcher.check_once()
+
+        assert seen == [t2]
+
+    def test_keyboard_interrupt_in_callback_is_not_swallowed(self, mock_client):
+        t1 = datetime(2025, 7, 1, 0, tzinfo=timezone.utc)
+        t2 = datetime(2025, 7, 1, 6, tzinfo=timezone.utc)
+
+        watcher = ForecastWatcher(
+            client=mock_client,
+            models=[Models.EPT2],
+            on_new_forecast=MagicMock(side_effect=KeyboardInterrupt),
+        )
+
+        with patch.object(
+            watcher._sdk_models["ept2"],
+            "get_latest_init_time",
+            side_effect=[_make_info(t1), _make_info(t2)],
+        ):
+            watcher.check_once()
+            with pytest.raises(KeyboardInterrupt):
+                watcher.check_once()
+
 
 class TestWatch:
     def test_max_cycles(self, mock_client):
