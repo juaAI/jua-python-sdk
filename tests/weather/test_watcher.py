@@ -170,6 +170,45 @@ class TestCheckOnce:
         assert result[0][0] == "ept2"
         callback.assert_called_once()
 
+    def test_failing_callback_is_retried_and_spares_other_models(self, mock_client):
+        t1 = datetime(2025, 7, 1, 0, tzinfo=timezone.utc)
+        t2 = datetime(2025, 7, 1, 6, tzinfo=timezone.utc)
+        info2 = _make_info(t2)
+        # EPT2 fails on its first call; EPT2_HRRR succeeds; EPT2 is retried.
+        callback = MagicMock(side_effect=[RuntimeError("fetch failed"), None, None])
+
+        watcher = ForecastWatcher(
+            client=mock_client,
+            models=[Models.EPT2, Models.EPT2_HRRR],
+            on_new_forecast=callback,
+        )
+
+        with (
+            patch.object(
+                watcher._sdk_models["ept2"],
+                "get_latest_init_time",
+                side_effect=[_make_info(t1), info2, info2, info2],
+            ),
+            patch.object(
+                watcher._sdk_models["ept2_hrrr"],
+                "get_latest_init_time",
+                side_effect=[_make_info(t1), info2, info2, info2],
+            ),
+        ):
+            assert watcher.check_once() == []
+
+            with patch("jua.weather._watcher.logger") as mock_logger:
+                assert watcher.check_once() == [("ept2_hrrr", info2)]
+            mock_logger.exception.assert_called_once()
+            assert watcher.latest_init_times == {"ept2": t1, "ept2_hrrr": t2}
+
+            assert watcher.check_once() == [("ept2", info2)]
+            assert watcher.latest_init_times == {"ept2": t2, "ept2_hrrr": t2}
+
+            assert watcher.check_once() == []
+
+        assert callback.call_count == 3
+
 
 class TestWatch:
     def test_max_cycles(self, mock_client):
