@@ -26,7 +26,10 @@ class ForecastWatcher:
         client: An authenticated ``JuaClient``.
         models: One or more models to watch.
         on_new_forecast: Called with ``(model_name, LatestForecastInfo)``
-            whenever a new init_time is detected.
+            whenever a new init_time is detected. The run that is already
+            available on the first check is recorded without a call. If
+            the callback raises, the error is logged and the same run is
+            passed again on the next cycle.
         interval_seconds: Seconds between polling cycles (default 60).
         min_prediction_timedelta: Minimum forecast horizon in hours that
             the run must satisfy before it is considered "available"
@@ -75,6 +78,9 @@ class ForecastWatcher:
             self._sdk_models[model.name] = model
 
         self._latest_init: dict[str, datetime] = {}
+        # Models whose first check found no run meeting the horizon: their
+        # first run is new, not the initial snapshot.
+        self._started_empty: set[str] = set()
         self._stop_event = threading.Event()
 
     @property
@@ -99,6 +105,14 @@ class ForecastWatcher:
                     min_prediction_timedelta=self._min_prediction_timedelta,
                 )
             except Exception as e:
+                # Model.get_latest_init_time raises a plain ValueError when
+                # no run meets min_prediction_timedelta yet. Subclasses
+                # (JSON decode, pydantic validation) are fetch errors.
+                if type(e) is ValueError:
+                    if model_name not in self._latest_init:
+                        self._started_empty.add(model_name)
+                    logger.debug("[%s] %s: %s", now, model_name, e)
+                    continue
                 logger.warning(
                     "[%s] %s: error fetching latest init_time: %s",
                     now,
@@ -110,7 +124,7 @@ class ForecastWatcher:
             init_time = info.init_time
             prev = self._latest_init.get(model_name)
 
-            if prev is None:
+            if prev is None and model_name not in self._started_empty:
                 self._latest_init[model_name] = init_time
                 logger.info(
                     "[%s] %s: initial snapshot, init_time=%s",
@@ -118,8 +132,7 @@ class ForecastWatcher:
                     model_name,
                     init_time,
                 )
-            elif init_time > prev:
-                self._latest_init[model_name] = init_time
+            elif prev is None or init_time > prev:
                 logger.info(
                     "[%s] %s: new init_time %s (was %s)",
                     now,
@@ -127,7 +140,18 @@ class ForecastWatcher:
                     init_time,
                     prev,
                 )
-                self._on_new_forecast(model_name, info)
+                try:
+                    self._on_new_forecast(model_name, info)
+                except Exception:
+                    logger.exception(
+                        "[%s] %s: on_new_forecast failed for init_time %s; "
+                        "retrying next cycle",
+                        now,
+                        model_name,
+                        init_time,
+                    )
+                    continue
+                self._latest_init[model_name] = init_time
                 new_forecasts.append((model_name, info))
             else:
                 logger.debug(
@@ -163,6 +187,8 @@ class ForecastWatcher:
                     break
                 self.check_once()
                 cycle += 1
+                if max_cycles is not None and cycle >= max_cycles:
+                    break
                 self._stop_event.wait(timeout=self._interval_seconds)
         except KeyboardInterrupt:
             logger.info("Stopped by KeyboardInterrupt.")

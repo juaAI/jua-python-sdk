@@ -170,6 +170,83 @@ class TestCheckOnce:
         assert result[0][0] == "ept2"
         callback.assert_called_once()
 
+    def test_failing_callback_is_retried_next_cycle(self, mock_client):
+        t1 = datetime(2025, 7, 1, 0, tzinfo=timezone.utc)
+        t2 = datetime(2025, 7, 1, 6, tzinfo=timezone.utc)
+        info2 = _make_info(t2)
+        callback = MagicMock(side_effect=[RuntimeError("fetch failed"), None])
+
+        watcher = ForecastWatcher(
+            client=mock_client,
+            models=[Models.EPT2],
+            on_new_forecast=callback,
+        )
+        model = watcher._sdk_models["ept2"]
+
+        with patch.object(model, "get_latest_init_time", return_value=_make_info(t1)):
+            watcher.check_once()
+
+        with patch.object(model, "get_latest_init_time", return_value=info2):
+            failed = watcher.check_once()
+            assert failed == []
+            assert watcher.latest_init_times["ept2"] == t1
+
+            retried = watcher.check_once()
+
+        assert retried == [("ept2", info2)]
+        assert callback.call_count == 2
+        assert watcher.latest_init_times["ept2"] == t2
+
+    def test_first_run_after_empty_start_fires_callback(self, mock_client):
+        callback = MagicMock()
+        t1 = datetime(2025, 7, 1, 0, tzinfo=timezone.utc)
+        info = _make_info(t1)
+
+        watcher = ForecastWatcher(
+            client=mock_client,
+            models=[Models.EPT2],
+            on_new_forecast=callback,
+        )
+        model = watcher._sdk_models["ept2"]
+
+        with patch.object(
+            model,
+            "get_latest_init_time",
+            side_effect=ValueError("No latest forecast information available"),
+        ):
+            assert watcher.check_once() == []
+
+        with patch.object(model, "get_latest_init_time", return_value=info):
+            result = watcher.check_once()
+
+        callback.assert_called_once_with("ept2", info)
+        assert result == [("ept2", info)]
+
+    def test_api_error_at_start_keeps_initial_snapshot(self, mock_client):
+        """A failed fetch is not an empty start: the next run is a snapshot."""
+        callback = MagicMock()
+        t1 = datetime(2025, 7, 1, 0, tzinfo=timezone.utc)
+
+        watcher = ForecastWatcher(
+            client=mock_client,
+            models=[Models.EPT2],
+            on_new_forecast=callback,
+        )
+        model = watcher._sdk_models["ept2"]
+
+        with patch.object(
+            model,
+            "get_latest_init_time",
+            side_effect=ConnectionError("network down"),
+        ):
+            watcher.check_once()
+
+        with patch.object(model, "get_latest_init_time", return_value=_make_info(t1)):
+            watcher.check_once()
+
+        callback.assert_not_called()
+        assert watcher.latest_init_times["ept2"] == t1
+
 
 class TestWatch:
     def test_max_cycles(self, mock_client):
@@ -189,6 +266,24 @@ class TestWatch:
         ) as mock_get:
             watcher.watch(max_cycles=3)
             assert mock_get.call_count == 3
+
+    def test_max_cycles_does_not_wait_after_last_check(self, mock_client):
+        watcher = ForecastWatcher(
+            client=mock_client,
+            models=[Models.EPT2],
+            on_new_forecast=MagicMock(),
+            interval_seconds=60,
+        )
+        model = watcher._sdk_models["ept2"]
+        t1 = datetime(2025, 7, 1, 0, tzinfo=timezone.utc)
+
+        with (
+            patch.object(model, "get_latest_init_time", return_value=_make_info(t1)),
+            patch.object(watcher._stop_event, "wait") as mock_wait,
+        ):
+            watcher.watch(max_cycles=2)
+
+        assert mock_wait.call_count == 1
 
     def test_stop_interrupts_watch(self, mock_client):
         """stop() causes watch() to exit after the current cycle."""
