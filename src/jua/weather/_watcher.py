@@ -27,9 +27,10 @@ class ForecastWatcher:
         models: One or more models to watch.
         on_new_forecast: Called with ``(model_name, LatestForecastInfo)``
             whenever a new init_time is detected. The run that is already
-            available on the first check is recorded without a call. If
-            the callback raises, the error is logged and the same run is
-            passed again on the next cycle.
+            available on the first check is recorded without a call,
+            unless no run met the horizon then: the first run that does
+            is passed. If the callback raises, the error is logged and the
+            latest run is passed again on the next cycle.
         interval_seconds: Seconds between polling cycles (default 60).
         min_prediction_timedelta: Minimum forecast horizon in hours that
             the run must satisfy before it is considered "available"
@@ -93,8 +94,8 @@ class ForecastWatcher:
 
         Returns:
             A list of ``(model_name, LatestForecastInfo)`` tuples for
-            every model whose ``init_time`` advanced since the last
-            check. The callback is also invoked for each.
+            every model whose new run was passed to the callback without
+            error in this cycle.
         """
         new_forecasts: list[tuple[str, LatestForecastInfo]] = []
         now = datetime.now(timezone.utc).strftime("%H:%M:%S UTC")
