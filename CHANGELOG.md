@@ -1,3 +1,15 @@
+## v0.43.0 (2026-12-15)
+
+### BREAKING CHANGE
+
+- ForecastWatcher.watch() and check_once() log callback errors instead of raising them. Call stop() to end watch().
+
+### Fix
+
+- **weather**: callback errors no longer propagate from ForecastWatcher
+- **weather**: stop ForecastWatcher.watch right after the last cycle
+- **weather**: log ForecastWatcher callback errors and retry instead of raising
+
 ## v0.42.0 (2026-09-29)
 
 ### Feat
