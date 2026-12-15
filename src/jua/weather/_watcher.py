@@ -177,6 +177,8 @@ class ForecastWatcher:
                     break
                 self.check_once()
                 cycle += 1
+                if max_cycles is not None and cycle >= max_cycles:
+                    break
                 self._stop_event.wait(timeout=self._interval_seconds)
         except KeyboardInterrupt:
             logger.info("Stopped by KeyboardInterrupt.")

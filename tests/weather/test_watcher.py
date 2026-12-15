@@ -229,6 +229,24 @@ class TestWatch:
             watcher.watch(max_cycles=3)
             assert mock_get.call_count == 3
 
+    def test_max_cycles_does_not_wait_after_last_check(self, mock_client):
+        watcher = ForecastWatcher(
+            client=mock_client,
+            models=[Models.EPT2],
+            on_new_forecast=MagicMock(),
+            interval_seconds=60,
+        )
+        model = watcher._sdk_models["ept2"]
+        t1 = datetime(2025, 7, 1, 0, tzinfo=timezone.utc)
+
+        with (
+            patch.object(model, "get_latest_init_time", return_value=_make_info(t1)),
+            patch.object(watcher._stop_event, "wait") as mock_wait,
+        ):
+            watcher.watch(max_cycles=2)
+
+        assert mock_wait.call_count == 1
+
     def test_stop_interrupts_watch(self, mock_client):
         """stop() causes watch() to exit after the current cycle."""
         import threading
