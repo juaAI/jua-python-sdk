@@ -122,7 +122,7 @@ class Variables(Enum):
     )
     RELATIVE_HUMIDITY_AT_HEIGHT_LEVEL_2M = Variable(
         "relative_humidity_at_height_level_2m",
-        "K",
+        "[0,1]",
         "r",
         "relative_humidity_2m",
     )
