@@ -234,10 +234,10 @@ class Variables(Enum):
         "northward_wind_at_height_level_100m", "m/s", None, "northward_wind_100m"
     )
     PRECIPITATION_AMOUNT_SUM_1H = Variable(
-        "precipitation_amount_sum_1h", "mm / m^2", "tp", "precipitation_amount"
+        "precipitation_amount_sum_1h", "mm", "tp", "precipitation_amount"
     )
     PRECIPITATION_AMOUNT_SUM_6H = Variable(
-        "precipitation_amount_sum_6h", "mm / m^2", None, None
+        "precipitation_amount_sum_6h", "mm", None, None
     )
 
     CLOUD_AREA_FRACTION_AT_ENTIRE_ATMOSPHERE = Variable(
